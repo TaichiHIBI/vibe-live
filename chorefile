@@ -153,7 +153,9 @@ task upgrade {
     cd $ROOT
     try osascript -e 'quit app "vibe"'
     remove /Applications/vibe.app
-    copy target/release/bundle/macos/vibe.app /Applications/vibe.app
+    # Moved, not copied: a second vibe.app left under target/ shows up in Spotlight beside
+    # the installed one. The next build writes the bundle again.
+    move target/release/bundle/macos/vibe.app /Applications/vibe.app
     open /Applications/vibe.app
     echo "vibe upgraded and relaunched"
 }
