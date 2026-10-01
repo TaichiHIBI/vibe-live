@@ -292,6 +292,8 @@
 	"liveStarting": "開始中…",
 	"livePreparing": "録音中 — 文字起こしの準備をしています…",
 	"liveNothingTranscribed": "文字起こしされた発話はありませんでした",
+	"liveIncomplete": "ライブ文字起こしが途中で止まりました",
+	"liveIncompleteInfo": "録音は保存しました。「もう一度文字起こし」で全体を書き起こせます。",
 	"liveLabel": "ライブ",
 	"successAction": "操作が成功しました。",
 	"summarizeLoading": "要約中",

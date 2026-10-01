@@ -59,6 +59,9 @@ export function useSession() {
 
 const mediaExtensions = [...config.audioExtensions, ...config.videoExtensions]
 
+/** `live_finish`: the recording, every closed line, and why the transcript may be short. */
+type LiveFinish = { path: string; name: string; segments: Segment[]; warning?: string | null }
+
 export function SessionProvider({ children }: { children: ReactNode }) {
 	const navigate = useNavigate()
 	const preference = usePreferenceProvider()
@@ -256,7 +259,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 	// is no transcription step afterwards — the transcript already exists — but an empty one is
 	// still saved, so the audio is never lost. The job that streamed the lines becomes that project.
 	useEffect(() => {
-		const unlisten: Promise<UnlistenFn> = listen<{ path: string; name: string; segments: Segment[] }>('live_finish', async ({ payload }) => {
+		const unlisten: Promise<UnlistenFn> = listen<LiveFinish>('live_finish', async ({ payload }) => {
 			// Claimed before the first await: the isLive effect above must not fail this job meanwhile.
 			const jobId = liveJobIdRef.current
 			liveJobIdRef.current = null
@@ -269,7 +272,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 			// The lines on screen carry the user's edits; the payload wins only when it knows more
 			// lines than reached the window (the flushed tail, or an event that got lost).
 			const segments = job && job.segments.length >= received.length ? job.segments : received
-			if (segments.length === 0) toast.info(m.liveNothingTranscribed(), { position: 'bottom-center' })
+			// The transcription failed or fell behind: the recording is still saved, the transcript may be short.
+			if (payload.warning) {
+				toast.warning(m.liveIncomplete(), {
+					description: `${m.liveIncompleteInfo()} (${payload.warning})`,
+					position: 'bottom-center',
+					duration: 12000,
+				})
+			} else if (segments.length === 0) {
+				toast.info(m.liveNothingTranscribed(), { position: 'bottom-center' })
+			}
 
 			const { preference: current } = recordingCompletionRef.current
 			const name = autoProjectName(payload.name, 'record')

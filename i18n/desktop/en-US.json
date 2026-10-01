@@ -292,6 +292,8 @@
 	"liveStarting": "Starting…",
 	"livePreparing": "Recording — preparing the transcriber…",
 	"liveNothingTranscribed": "Nothing was transcribed",
+	"liveIncomplete": "Live transcription stopped early",
+	"liveIncompleteInfo": "The recording is saved; re-transcribe it for the full transcript.",
 	"liveLabel": "Live",
 	"successAction": "Operation succeeded.",
 	"summarizeLoading": "Summarizing",

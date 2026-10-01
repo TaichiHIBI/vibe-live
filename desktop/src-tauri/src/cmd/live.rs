@@ -39,7 +39,9 @@ const FRAME_SAMPLES: usize = TARGET_RATE as usize / 10;
 /// A device that delivered nothing for this long is mixed as absent, so a dead
 /// loopback cannot hold the microphone back.
 const DEVICE_STALL: Duration = Duration::from_millis(1000);
-/// How long stop waits for the server to flush the last utterance.
+/// After stop, how long the server may go without sending anything before the
+/// session is given up. It is reset by every message: a server that fell behind
+/// flushes its backlog one line at a time, and is waited for as long as it does.
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 /// Model warm-up on the server before the first `ready`.
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
@@ -410,26 +412,31 @@ async fn pump(
                     }
                 },
                 message = stream.next() => match message {
-                    Some(Ok(Message::Text(text))) => match serde_json::from_str::<LiveEvent>(&text) {
-                        Ok(LiveEvent::Partial { start, end, text }) => {
-                            app_handle.emit_to("main", "live_partial", segment(start, end, text)).log_error();
+                    Some(Ok(Message::Text(text))) => {
+                        if audio_done {
+                            deadline.as_mut().reset(tokio::time::Instant::now() + STOP_TIMEOUT);
                         }
-                        Ok(LiveEvent::Segment { start, end, text }) => {
-                            let line = segment(start, end, text);
-                            app_handle.emit_to("main", "live_segment", line.clone()).log_error();
-                            segments.push(line);
+                        match serde_json::from_str::<LiveEvent>(&text) {
+                            Ok(LiveEvent::Partial { start, end, text }) => {
+                                app_handle.emit_to("main", "live_partial", segment(start, end, text)).log_error();
+                            }
+                            Ok(LiveEvent::Segment { start, end, text }) => {
+                                let line = segment(start, end, text);
+                                app_handle.emit_to("main", "live_segment", line.clone()).log_error();
+                                segments.push(line);
+                            }
+                            Ok(LiveEvent::Error { message, .. }) => {
+                                failure = Some(message);
+                                break;
+                            }
+                            Ok(LiveEvent::Stopped) => {
+                                stopped = true;
+                                break;
+                            }
+                            Ok(LiveEvent::Ready) => {}
+                            Err(error) => tracing::warn!("ignoring unparsable live message: {error}"),
                         }
-                        Ok(LiveEvent::Error { message, .. }) => {
-                            failure = Some(message);
-                            break;
-                        }
-                        Ok(LiveEvent::Stopped) => {
-                            stopped = true;
-                            break;
-                        }
-                        Ok(LiveEvent::Ready) => {}
-                        Err(error) => tracing::warn!("ignoring unparsable live message: {error}"),
-                    },
+                    }
                     Some(Ok(Message::Close(_))) | None => break,
                     Some(Ok(_)) => {}
                     Some(Err(error)) => {
@@ -456,20 +463,16 @@ async fn pump(
         .and_then(|result| result);
     crate::meeting_prompt::recording_stopped(&app_handle);
 
-    if let Err(error) = &mixed {
-        tracing::error!("live mixer failed: {error:#}");
-    }
     if !stopped && failure.is_none() {
         failure = Some("the live session ended before the server finished".to_string());
     }
-    match failure {
-        Some(message) => {
-            tracing::error!("live transcription failed: {message}");
-            app_handle
-                .emit_to("main", "live_error", json!({ "message": message }))
-                .log_error();
-        }
-        None => {
+    if let Some(message) = &failure {
+        tracing::error!("live transcription failed: {message}");
+    }
+    match mixed {
+        // A transcription that failed or fell behind still leaves the recording and every line
+        // that did arrive: both are saved, and the warning says the transcript may be short.
+        Ok(()) => {
             app_handle
                 .emit_to(
                     "main",
@@ -478,8 +481,16 @@ async fn pump(
                         "path": wav_path.to_string_lossy(),
                         "name": name,
                         "segments": segments,
+                        "warning": failure,
                     }),
                 )
+                .log_error();
+        }
+        Err(error) => {
+            tracing::error!("live mixer failed: {error:#}");
+            let message = failure.unwrap_or_else(|| format!("{error:#}"));
+            app_handle
+                .emit_to("main", "live_error", json!({ "message": message }))
                 .log_error();
         }
     }
