@@ -54,8 +54,11 @@ const READY_TIMEOUT: Duration = Duration::from_secs(60);
 pub struct LiveOptions {
     pub lang: Option<String>,
     pub vad_model: String,
-    /// Whisper's initial prompt (a vocabulary list, say); ignored by engines without one.
+    /// Whisper's initial prompt from the settings; ignored by engines without one.
     pub prompt: Option<String>,
+    /// The word list, raw: the server pins its terms ahead of every decode and applies its
+    /// replacement rules whatever the engine.
+    pub vocabulary: Option<String>,
     /// `fixed`, `auto` or `off`; None is the server's default (fixed).
     pub partial_mode: Option<String>,
     /// Milliseconds between partial decodes in fixed mode; None takes the server's default.
@@ -285,6 +288,7 @@ async fn open_session(base_url: &str, options: &LiveOptions) -> std::result::Res
         "detect_language": false,
         "vad_model": options.vad_model,
         "prompt": options.prompt.as_deref().filter(|prompt| !prompt.trim().is_empty()),
+        "vocabulary": options.vocabulary.as_deref().map(str::trim).filter(|list| !list.is_empty()),
         "partial_mode": options.partial_mode,
         "partial_interval_ms": options.partial_interval_ms,
     });

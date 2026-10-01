@@ -20,7 +20,7 @@ import { useRecordingShortcut } from '~/providers/recording-shortcut'
 import { ErrorModalContext } from '~/providers/error-modal'
 import { usePreferenceProvider, type Preference } from '~/providers/preference'
 import { useAudioDownload } from '~/pages/home/hooks/use-audio-download'
-import { useRecording } from '~/pages/home/hooks/use-recording'
+import { type LiveSession, useRecording } from '~/pages/home/hooks/use-recording'
 import { useDropTarget } from './hooks/use-drop-target'
 import { useSummaries, type Summaries } from './hooks/use-summaries'
 import { useTranscribeQueue, type TranscribeQueue } from './hooks/use-transcribe-queue'
@@ -88,6 +88,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 	 * synchronously, before the async save that follows.
 	 */
 	const liveJobIdRef = useRef<string | null>(null)
+	/** What the live session runs with, claimed with its job: the project records both. */
+	const liveSessionRef = useRef<LiveSession | null>(null)
 	const recordingCompletionRef = useRef({
 		hydrate: queue.hydrate,
 		transcribeJob: queue.transcribeJob,
@@ -146,10 +148,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
 	const manualRecording = useRecording(() => setPanel('record'), {
 		// The capture is running: from here on the session is a job of the queue, streaming its lines.
-		onLiveStarted: (name) => {
+		onLiveStarted: (name, session) => {
 			liveJobIdRef.current = queue.startLiveJob(name)
+			liveSessionRef.current = session
 		},
 		onLiveStartFailed: (message) => {
+			liveSessionRef.current = null
 			const id = liveJobIdRef.current
 			if (!id) return
 			liveJobIdRef.current = null
@@ -176,6 +180,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 		const id = liveJobIdRef.current
 		if (!id) return
 		liveJobIdRef.current = null
+		liveSessionRef.current = null
 		queue.failLiveJob(id, m.error())
 	}, [recording.isLive, queue.failLiveJob])
 
@@ -263,6 +268,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 			// Claimed before the first await: the isLive effect above must not fail this job meanwhile.
 			const jobId = liveJobIdRef.current
 			liveJobIdRef.current = null
+			const session = liveSessionRef.current
+			liveSessionRef.current = null
 			recording.setIsLive(false)
 			stopKeepAwake(KEEP_AWAKE.record)
 			setPanel('none')
@@ -292,8 +299,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 				moveSourceMedia: true,
 				segments,
 				language: current.modelOptions.lang,
-				modelPath: current.modelPath,
+				// The live model: the settings one is only for files.
+				modelPath: session?.modelPath ?? current.modelPath,
 				createdAt: new Date(),
+				vocabulary: session?.vocabulary ?? undefined,
 			})
 			if (!saved) {
 				const message = `Failed to save live transcription project; the recording remains at ${payload.path}`
@@ -313,8 +322,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 					sourcePath: saved.mediaPath,
 					createdAt: new Date().toISOString(),
 					language: current.modelOptions.lang,
-					modelPath: current.modelPath,
+					modelPath: session?.modelPath ?? current.modelPath,
 					segments,
+					...(session?.vocabulary ? { vocabulary: session.vocabulary } : {}),
 				}
 				queue.hydrate(record, saved.recordPath, saved.mediaPath, 'record')
 			}
@@ -330,6 +340,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 			const message = typeof payload === 'string' ? payload : payload?.message || m.error()
 			const jobId = liveJobIdRef.current
 			liveJobIdRef.current = null
+			liveSessionRef.current = null
 			recording.setIsLive(false)
 			stopKeepAwake(KEEP_AWAKE.record)
 			setPanel('none')

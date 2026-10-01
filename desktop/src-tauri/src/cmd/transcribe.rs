@@ -38,6 +38,8 @@ pub struct TranscribeOptions {
     pub verbose: Option<bool>,
     pub n_threads: Option<i32>,
     pub init_prompt: Option<String>,
+    /// The word list (prompt terms and replacement rules), raw; the server parses it.
+    pub vocabulary: Option<String>,
     pub temperature: Option<f32>,
     pub translate: Option<bool>,
     pub max_text_ctx: Option<i32>,

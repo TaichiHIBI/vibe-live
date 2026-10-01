@@ -24,7 +24,6 @@ import { TOGGLE_SIDEBAR_EVENT } from '~/components/layout'
 import { getTextDirection } from '~/paraglide/runtime.js'
 import { UpdaterContext } from '~/providers/updater'
 import { Spinner } from '~/components/ui/spinner'
-import { combinePrompt } from '~/lib/ai'
 import { usePreferenceProvider } from '~/providers/preference'
 import { useSession } from '../session'
 import RetranscribeDialog, { type RetranscribeChoices } from './retranscribe-dialog'
@@ -215,8 +214,7 @@ function RecentRow({
 	function retranscribe(choices: RetranscribeChoices) {
 		if (!menu.sourcePath || !menu.sourceExists) return
 		const item = { name: entry.name, path: menu.sourcePath, projectName: entry.name }
-		const initPrompt = choices.vocabulary ? combinePrompt(preference.modelOptions.init_prompt, choices.vocabulary) : null
-		queue.enqueue([{ ...item, ...(initPrompt ? { initPrompt } : {}) }])
+		queue.enqueue([{ ...item, ...(choices.vocabulary ? { vocabulary: choices.vocabulary } : {}) }])
 	}
 
 	/** The old transcript — a live one, typically — tells the AI or a chat which words matter. */
@@ -257,7 +255,14 @@ function RecentRow({
 
 	return (
 		<div className={cn('group relative flex items-center rounded-xl transition-colors duration-150', active ? 'bg-muted' : 'hover:bg-muted/60')}>
-			<RetranscribeDialog open={retranscribing} onOpenChange={setRetranscribing} name={entry.name} onConfirm={retranscribe} source={vocabularySource} />
+			<RetranscribeDialog
+				open={retranscribing}
+				onOpenChange={setRetranscribing}
+				name={entry.name}
+				onConfirm={retranscribe}
+				source={vocabularySource}
+				savedVocabulary={async () => (await readTranscript(entry.path))?.vocabulary}
+			/>
 			<button
 				type="button"
 				onClick={onOpen}

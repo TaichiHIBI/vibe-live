@@ -314,7 +314,14 @@ const clipboardHandlers: CommandHandlerMap = {
 		}
 		return null
 	},
-	'plugin:clipboard-manager|read_text': () => '',
+	'plugin:clipboard-manager|read_text': async () => {
+		try {
+			return (await navigator.clipboard?.readText()) ?? ''
+		} catch (e) {
+			console.info('[mock-clipboard] navigator.clipboard unavailable', e)
+			return ''
+		}
+	},
 	'plugin:clipboard-manager|write_html': () => null,
 	'plugin:clipboard-manager|clear': () => null,
 }

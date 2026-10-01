@@ -42,6 +42,8 @@ export interface TranscriptRecord {
 	summary?: string
 	/** Questions asked about this transcript and the model's answers, oldest first. */
 	thread?: AiThreadEntry[]
+	/** The word list it was transcribed with, raw; a re-transcription starts from it. */
+	vocabulary?: string
 }
 
 export interface AiThreadEntry {
@@ -80,6 +82,7 @@ export interface SaveTranscriptInput {
 	language?: string
 	modelPath?: string | null
 	createdAt?: Date
+	vocabulary?: string
 }
 
 export interface SaveTranscriptResult {
@@ -281,6 +284,7 @@ export async function saveTranscript(input: SaveTranscriptInput): Promise<SaveTr
 			language: input.language,
 			modelPath: input.modelPath ?? null,
 			segments: input.segments,
+			...(input.vocabulary ? { vocabulary: input.vocabulary } : {}),
 		}
 
 		let media: { audioFile: string; path: string } | undefined
@@ -368,6 +372,7 @@ export async function readTranscript(path: string): Promise<TranscriptRecord | n
 			speakerNames: parseSpeakerNames(parsed.speakerNames),
 			summary: typeof parsed.summary === 'string' ? parsed.summary : undefined,
 			thread: parseThread(parsed.thread),
+			vocabulary: typeof parsed.vocabulary === 'string' && parsed.vocabulary ? parsed.vocabulary : undefined,
 		}
 	} catch (error) {
 		console.warn('failed to read transcript:', path, error)

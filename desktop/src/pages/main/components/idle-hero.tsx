@@ -133,26 +133,23 @@ function RecordPanel() {
 							</option>
 						))}
 					</NativeSelect>
-					{/* Whisper reads a prompt; the word list becomes one. Nemotron has no such input. */}
-					{recording.livePromptable && (
-						<>
-							<div className="flex items-center justify-between gap-3 pt-3">
-								<span id="live-glossary-label" className="text-[13px] text-foreground/90">
-									{m.useVocabularyList()}
-								</span>
-								<Switch aria-labelledby="live-glossary-label" checked={recording.liveGlossary} onCheckedChange={recording.setLiveGlossary} />
-							</div>
-							{recording.liveGlossary && (
-								<VocabularyEditor
-									value={recording.liveVocabulary}
-									onChange={recording.setLiveVocabulary}
-									topic={recording.liveTopic}
-									onTopicChange={recording.setLiveTopic}
-									// Nothing has been said yet: the topic alone drives the list.
-									source={async () => ({ transcript: '', language: preference.modelOptions.lang })}
-								/>
-							)}
-						</>
+					{/* Whisper reads the terms as a prompt; the replacement rules apply to Nemotron too. */}
+					<div className="flex items-center justify-between gap-3 pt-3">
+						<span id="live-glossary-label" className="text-[13px] text-foreground/90">
+							{m.useVocabularyList()}
+						</span>
+						<Switch aria-labelledby="live-glossary-label" checked={recording.liveGlossary} onCheckedChange={recording.setLiveGlossary} />
+					</div>
+					{recording.liveGlossary && (
+						<VocabularyEditor
+							value={recording.liveVocabulary}
+							onChange={recording.setLiveVocabulary}
+							topic={recording.liveTopic}
+							onTopicChange={recording.setLiveTopic}
+							// Nothing has been said yet: the topic alone drives the list.
+							source={async () => ({ transcript: '', language: preference.modelOptions.lang })}
+							promptable={recording.livePromptable}
+						/>
 					)}
 				</div>
 			)}

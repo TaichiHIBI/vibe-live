@@ -114,7 +114,7 @@ export const liveHandlers: CommandHandlerMap = {
 		return undefined
 	},
 
-	// ({ options: { lang, vadModel, prompt, partialMode, partialIntervalMs } }) — the transcriber joins.
+	// ({ options: { lang, vadModel, prompt, vocabulary, partialMode, partialIntervalMs } }) — the transcriber joins.
 	live_connect: (args) => {
 		console.info('[mock] live_connect', args)
 		const current = session

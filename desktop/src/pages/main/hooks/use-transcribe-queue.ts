@@ -40,8 +40,8 @@ export type JobStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled'
 export interface EnqueueItem extends NamedPath {
 	/** Title of the project this input came from; used verbatim, without a source prefix. */
 	projectName?: string
-	/** Whisper prompt for this run only, in place of the one in the settings. */
-	initPrompt?: string
+	/** Word list for this run only (prompt terms and replacement rules); the settings prompt still applies. */
+	vocabulary?: string
 }
 
 export interface Job {
@@ -69,8 +69,8 @@ export interface Job {
 	speakerNames?: SpeakerNames
 	/** What auto-export did with this transcript, when it ran. */
 	exported?: AutoExportResult
-	/** Whisper prompt for this run only (an AI-written glossary, say). */
-	initPrompt?: string
+	/** Word list for this run only, as typed in the re-transcribe dialog; saved with the transcript. */
+	vocabulary?: string
 	/** An open live session: lines stream in from the capture while it runs (see docs/LIVE.md). */
 	live?: boolean
 	/** The live transcriber is connected; until then the session only records. */
@@ -387,6 +387,7 @@ export function useTranscribeQueue(): TranscribeQueue {
 				segments,
 				language: current.modelOptions.lang,
 				modelPath: current.modelPath,
+				vocabulary: job.vocabulary,
 			}).then((saved) => {
 				if (!saved) return
 				// Vibe-owned staging media may be gone now; switch playback to the durable project copy
@@ -477,7 +478,8 @@ export function useTranscribeQueue(): TranscribeQueue {
 						options: {
 							path: next.path,
 							...withoutUnsupportedOptions(preferenceRef.current.modelOptions, capabilities),
-							...(next.initPrompt && capabilities?.text_prompts !== false ? { init_prompt: next.initPrompt } : {}),
+							// Sent whatever the engine: the replacement rules apply without a prompt too.
+							...(next.vocabulary ? { vocabulary: next.vocabulary } : {}),
 							...shared,
 						},
 					})
@@ -640,7 +642,7 @@ export function useTranscribeQueue(): TranscribeQueue {
 				status: 'queued',
 				progress: 0,
 				segments: [],
-				...(file.initPrompt ? { initPrompt: file.initPrompt } : {}),
+				...(file.vocabulary ? { vocabulary: file.vocabulary } : {}),
 			}))
 			commit([...jobsRef.current, ...created])
 			if (!selectedIdRef.current) select(created[0].id)
@@ -671,6 +673,8 @@ export function useTranscribeQueue(): TranscribeQueue {
 				summary: record.summary,
 				thread: record.thread,
 				speakerNames: record.speakerNames,
+				// An empty live project transcribed from here still runs with the list it was recorded with.
+				...(record.vocabulary ? { vocabulary: record.vocabulary } : {}),
 			}
 			pinnedRef.current = true
 			commit(runningRef.current || liveIdRef.current ? [...jobsRef.current, job] : [job])

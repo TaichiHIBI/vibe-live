@@ -105,6 +105,21 @@ describe('project media ownership', () => {
 		expect(disk.files.has('/temp/meeting.wav')).toBe(false)
 	})
 
+	it('keeps the word list a transcript was made with, through later edits', async () => {
+		disk.files.set('/temp/live.wav', new Uint8Array([1]))
+		const vocabulary = 'UMAP, scVI\ngene program = ジーンプログラム'
+
+		const saved = await saveTranscript({ name: 'Live', sourcePath: '/temp/live.wav', moveSourceMedia: true, createdAt, segments, vocabulary })
+		expect((await readTranscript(saved!.recordPath))?.vocabulary).toBe(vocabulary)
+
+		const renamed = await renameTranscript(saved!.recordPath, 'Lab meeting')
+		expect((await readTranscript(renamed!.path))?.vocabulary).toBe(vocabulary)
+
+		disk.files.set('/media/talk.wav', new Uint8Array([2]))
+		const plain = await saveTranscript({ name: 'Plain', sourcePath: '/media/talk.wav', createdAt, segments })
+		expect((await readTranscript(plain!.recordPath))?.vocabulary).toBeUndefined()
+	})
+
 	it('moves Vibe-created media into the selected projects folder', async () => {
 		disk.files.set('/temp/capture.wav', new Uint8Array([1, 2, 3]))
 

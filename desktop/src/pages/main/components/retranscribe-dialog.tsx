@@ -5,11 +5,10 @@ import { Button } from '~/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '~/components/ui/dialog'
 import { Switch } from '~/components/ui/switch'
 import { VocabularyEditor, type VocabularySource } from '~/components/vocabulary-editor'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { openSettingsSection } from '~/lib/app'
 import { CONFIG_KEYS } from '~/lib/config-keys'
 import { usePersisted } from '~/lib/config-store'
-import { normalizeGlossary } from '~/lib/ai'
 import { useModelGates } from '~/providers/model-gates'
 import { getFriendlyModelName } from '~/lib/model'
 import { usePreferenceProvider } from '~/providers/preference'
@@ -24,7 +23,7 @@ function OptionRow({ label, checked, onChange }: { label: string; checked: boole
 }
 
 export interface RetranscribeChoices {
-	/** The word list for Whisper's prompt on this run; empty for none. */
+	/** The word list for this run (prompt terms and replacement rules), raw; empty for none. */
 	vocabulary: string
 }
 
@@ -38,6 +37,7 @@ export default function RetranscribeDialog({
 	name,
 	onConfirm,
 	source,
+	savedVocabulary,
 }: {
 	open: boolean
 	onOpenChange: (open: boolean) => void
@@ -45,13 +45,49 @@ export default function RetranscribeDialog({
 	onConfirm: (choices: RetranscribeChoices) => void
 	/** The transcript being redone, which the AI or a chat reads to write the word list. */
 	source: () => Promise<VocabularySource>
+	/** The word list the transcript was made with, when it saved one. */
+	savedVocabulary: () => Promise<string | undefined>
 }) {
 	const preference = usePreferenceProvider()
-	// A glossary is a Whisper prompt, so the row only shows for a model that reads prompts.
+	// A model that reads no prompt still gets the list's replacement rules.
 	const promptable = preference.modelMetadata?.capabilities.text_prompts !== false
-	const [glossary, setGlossary] = usePersisted<boolean>(CONFIG_KEYS.aiGlossaryOnRetranscribe, false)
+	// The switch remembers the last choice, but a transcript made with a list turns it on.
+	const [glossaryDefault, setGlossaryDefault] = usePersisted<boolean>(CONFIG_KEYS.aiGlossaryOnRetranscribe, false)
+	const [glossary, setGlossaryHere] = useState(glossaryDefault)
+	function setGlossary(value: boolean) {
+		setGlossaryHere(value)
+		setGlossaryDefault(value)
+	}
 	const [topic, setTopic] = useState(name)
 	const [vocabulary, setVocabulary] = useState('')
+	// Until the saved list is read, confirming would send the previous opening's list or none.
+	const [prefilled, setPrefilled] = useState(false)
+	const [liveVocabulary] = usePersisted<string>(CONFIG_KEYS.liveVocabulary, '')
+	// Read when the dialog opens, not as dependencies: the caller passes a new function each render.
+	const prefill = useRef({ savedVocabulary, liveVocabulary, glossaryDefault })
+	prefill.current = { savedVocabulary, liveVocabulary, glossaryDefault }
+
+	// Each opening starts from the list the transcript was made with, ready to edit, and switched
+	// on. Older transcripts, and ones made without a list, start from the record panel's list
+	// with the switch as last left.
+	useEffect(() => {
+		if (!open) return
+		let cancelled = false
+		const { savedVocabulary, liveVocabulary, glossaryDefault } = prefill.current
+		setPrefilled(false)
+		setGlossaryHere(glossaryDefault)
+		void savedVocabulary()
+			.catch(() => undefined)
+			.then((saved) => {
+				if (cancelled) return
+				setVocabulary(saved ?? liveVocabulary)
+				if (saved) setGlossaryHere(true)
+				setPrefilled(true)
+			})
+		return () => {
+			cancelled = true
+		}
+	}, [open])
 	// Same gate as the options popover: the models are fetched before either switch takes effect.
 	const modelGates = useModelGates()
 	// Renamed models keep their custom label; otherwise fall back to the file's friendly name.
@@ -83,10 +119,17 @@ export default function RetranscribeDialog({
 							checked={preference.stableTimestampsEnabled}
 							onChange={(value) => void modelGates.toggleStableTimestamps(value)}
 						/>
-						{promptable && <OptionRow label={m.useVocabularyList()} checked={glossary} onChange={setGlossary} />}
+						<OptionRow label={m.useVocabularyList()} checked={glossary} onChange={setGlossary} />
 					</div>
-					{promptable && glossary && (
-						<VocabularyEditor value={vocabulary} onChange={setVocabulary} topic={topic} onTopicChange={setTopic} source={source} />
+					{glossary && (
+						<VocabularyEditor
+							value={vocabulary}
+							onChange={setVocabulary}
+							topic={topic}
+							onTopicChange={setTopic}
+							source={source}
+							promptable={promptable}
+						/>
 					)}
 
 					<button
@@ -111,9 +154,10 @@ export default function RetranscribeDialog({
 							{m.cancel()}
 						</Button>
 						<Button
+							disabled={!prefilled}
 							onClick={() => {
 								onOpenChange(false)
-								onConfirm({ vocabulary: promptable && glossary ? normalizeGlossary(vocabulary) : '' })
+								onConfirm({ vocabulary: glossary ? vocabulary.trim() : '' })
 							}}>
 							{m.reTranscribe()}
 						</Button>

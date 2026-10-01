@@ -54,6 +54,7 @@
 		"core:path:allow-basename",
 		"deep-link:allow-get-current",
 		"clipboard-manager:allow-write-text",
+		"clipboard-manager:allow-read-text",
 		"global-shortcut:allow-register",
 		"global-shortcut:allow-unregister",
 		"global-shortcut:allow-unregister-all",

@@ -7,7 +7,6 @@ import type { AudioDevice } from '~/lib/audio'
 import * as config from '~/lib/config'
 import { CONFIG_KEYS } from '~/lib/config-keys'
 import { usePersisted } from '~/lib/config-store'
-import { combinePrompt, normalizeGlossary } from '~/lib/ai'
 import { gpuOutOfMemoryBefore } from '~/lib/gpu-memory'
 import { KEEP_AWAKE, startKeepAwake, stopKeepAwake } from '~/lib/keep-awake'
 import { liveLanguage } from '~/lib/live-language'
@@ -48,9 +47,18 @@ function errorMessage(error: unknown) {
 	return object?.message || String(error)
 }
 
+/** What a live session's transcript is made with. */
+export interface LiveSession {
+	/** The live model, which need not be the one the settings pick for files. */
+	modelPath: string
+	/** The word list, raw; null when it is switched off or empty. */
+	vocabulary: string | null
+}
+
 export interface RecordingHooks {
 	/** The live capture is running: called with the provisional project name, before `isLive` flips. */
-	onLiveStarted?: (provisionalName: string) => void
+	/** `session` is what the transcript is made with, saved alongside it. */
+	onLiveStarted?: (provisionalName: string, session: LiveSession) => void
 	/** `start_live` itself failed, so no capture and no session exist. */
 	onLiveStartFailed?: (message: string) => void
 }
@@ -67,7 +75,7 @@ export function useRecording(onBeforeStart: () => void, hooks?: RecordingHooks) 
 	const [installedModels, setInstalledModels] = useState<InstalledModel[]>([])
 	/** How often the live view's line in progress is re-decoded; the GPU load knob. */
 	const [livePartialMode, setLivePartialMode] = usePersisted<LivePartialMode>(CONFIG_KEYS.livePartialMode, 'auto')
-	/** Vocabulary prompt for Whisper live, written by the AI connection from the topic. */
+	/** The word list: prompt terms for Whisper and replacement rules for any engine. */
 	const [liveGlossary, setLiveGlossary] = usePersisted<boolean>(CONFIG_KEYS.liveGlossary, false)
 	const [liveTopic, setLiveTopic] = usePersisted<string>(CONFIG_KEYS.liveTopic, '')
 	const [liveVocabulary, setLiveVocabulary] = usePersisted<string>(CONFIG_KEYS.liveVocabulary, '')
@@ -206,7 +214,8 @@ export function useRecording(onBeforeStart: () => void, hooks?: RecordingHooks) 
 		try {
 			await invoke('start_live', { devices: await selectedDevices(), recordingName: recordingName.trim() || null })
 			capturing = true
-			hooks?.onLiveStarted?.(recordingName.trim() || 'Live')
+			const vocabulary = liveGlossary ? liveVocabulary.trim() || null : null
+			hooks?.onLiveStarted?.(recordingName.trim() || 'Live', { modelPath, vocabulary })
 			setIsLive(true)
 			// The language was picked for the file model; a different live engine may spell it
 			// differently (Whisper "ja", Nemotron "ja-JP"), so ask the live model what it takes.
@@ -227,6 +236,9 @@ export function useRecording(onBeforeStart: () => void, hooks?: RecordingHooks) 
 					lang,
 					vadModel,
 					prompt,
+					// Not part of the prompt: the server pins the terms ahead of every decode, and the
+					// replacement rules apply to engines that read no prompt as well.
+					vocabulary,
 					...livePartialOptions(livePartialMode),
 				},
 			})
@@ -250,16 +262,10 @@ export function useRecording(onBeforeStart: () => void, hooks?: RecordingHooks) 
 		}
 	}
 
-	/**
-	 * Whisper's prompt for this live session: the one from the settings, then the word list when it
-	 * is switched on and the model reads prompts. The list is written before the start, by hand or
-	 * with AI, so starting never waits on an AI connection.
-	 */
+	/** Whisper's prompt for this live session: the one from the settings, when the model reads prompts. */
 	function livePrompt(metadata: ModelMetadata | null | undefined): string | null {
 		if (metadata?.capabilities.text_prompts === false) return null
-		const fallback = preference.modelOptions.init_prompt?.trim() || null
-		if (!liveGlossary) return fallback
-		return combinePrompt(fallback, normalizeGlossary(liveVocabulary))
+		return preference.modelOptions.init_prompt?.trim() || null
 	}
 
 	/** Returns at once; `isLive` stays set until the backend's `live_finish` (or `live_error`) lands. */

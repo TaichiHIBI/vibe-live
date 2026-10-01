@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildGlossaryPrompt, combinePrompt, GLOSSARY_MAX_CHARS, normalizeGlossary } from './glossary'
+import { buildGlossaryPrompt, GLOSSARY_MAX_CHARS, normalizeGlossary } from './glossary'
 
 describe('normalizeGlossary', () => {
 	it('turns a list in any shape into one comma-separated line', () => {
@@ -8,6 +8,14 @@ describe('normalizeGlossary', () => {
 
 	it('drops duplicates and fences', () => {
 		expect(normalizeGlossary('```\n内積, 内積, 線形代数\n```')).toBe('内積, 線形代数')
+	})
+
+	it('keeps fix lines whole after the terms, dropping heard forms too short to be safe', () => {
+		const answer =
+			'1. gene program, scRNA-seq、Visium\n- gene program = ジーンプログラム、人員プログラム\ncell = セル\nscRNA-seq ＝ シングルセルRNAシーケンス, セル。'
+		expect(normalizeGlossary(answer)).toBe(
+			'gene program, scRNA-seq, Visium\ngene program = ジーンプログラム, 人員プログラム\nscRNA-seq = シングルセルRNAシーケンス',
+		)
 	})
 
 	it('stays within the length Whisper will actually read', () => {
@@ -30,17 +38,5 @@ describe('buildGlossaryPrompt', () => {
 		expect(prompt).toContain('line 0')
 		expect(prompt).not.toContain('line 49')
 		expect(prompt).toContain('(unknown)')
-	})
-})
-
-describe('combinePrompt', () => {
-	it('puts the settings prose first and the glossary last', () => {
-		expect(combinePrompt('本日は ViT について。', 'コーシー列, 完備')).toBe('本日は ViT について。\nコーシー列, 完備')
-	})
-
-	it('drops whatever is missing', () => {
-		expect(combinePrompt('  ', 'RKHS')).toBe('RKHS')
-		expect(combinePrompt('prose', '')).toBe('prose')
-		expect(combinePrompt(null, undefined)).toBeNull()
 	})
 })

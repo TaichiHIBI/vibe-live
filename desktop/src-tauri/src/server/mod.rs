@@ -252,6 +252,11 @@ impl ServerProcess {
                 form = form.text("prompt", prompt.clone());
             }
         }
+        // Apart from the prompt: the server pins its terms ahead of every decode and applies
+        // its rules to any engine, one that reads no prompt included.
+        if let Some(vocabulary) = options.vocabulary.as_deref().map(str::trim).filter(|list| !list.is_empty()) {
+            form = form.text("vocabulary", vocabulary.to_string());
+        }
         for (name, value) in [
             ("n_threads", options.n_threads),
             ("max_text_ctx", options.max_text_ctx),
