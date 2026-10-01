@@ -4,6 +4,7 @@ mod engine;
 mod parent;
 mod pull;
 mod server;
+mod vocabulary;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

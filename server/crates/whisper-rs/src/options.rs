@@ -22,6 +22,9 @@ pub struct TranscribeOptions {
     pub translate: bool,
     pub threads: i32,
     pub prompt: Option<String>,
+    /// Terms pinned in front of every window's prompt; engines without text
+    /// prompts ignore them.
+    pub vocabulary: Vec<String>,
     pub verbose: bool,
     pub temperature: f32,
     pub max_text_ctx: i32,
@@ -42,6 +45,7 @@ impl Default for TranscribeOptions {
             translate: false,
             threads: 0,
             prompt: None,
+            vocabulary: Vec::new(),
             verbose: false,
             temperature: 0.0,
             max_text_ctx: 0,

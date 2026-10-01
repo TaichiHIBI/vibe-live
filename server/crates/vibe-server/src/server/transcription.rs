@@ -12,6 +12,7 @@ use crate::server::form::FormValues;
 use crate::server::stream::stream_transcription;
 use crate::server::unload_timeout::ModelLease;
 use crate::server::{error, format, TextResponse};
+use crate::vocabulary::Vocabulary;
 
 pub(super) struct TranscriptionRequest {
     pub file: Vec<u8>,
@@ -78,8 +79,9 @@ pub(super) async fn transcribe(
         ));
     }
 
+    let vocabulary = form_vocabulary(&form);
     let opts = build_options(&form, verbose, stable_timestamps, vad_model_path);
-    let result = ctx.transcribe(&samples, opts).map_err(|err| {
+    let mut result = ctx.transcribe(&samples, opts).map_err(|err| {
         tracing::error!(samples = samples.len(), "transcription failed: {err:#}");
         error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -87,8 +89,17 @@ pub(super) async fn transcribe(
             &format!("transcription failed: {err}"),
         )
     })?;
+    for segment in &mut result.segments {
+        segment.text = vocabulary.apply(&segment.text);
+    }
 
     Ok(format_response(&response_format, &result, &diar_segments))
+}
+
+/// The request's word list. Rules rewrite segment by segment, so a heard form
+/// split across two segments (one word per segment, say) stays as it was.
+pub(super) fn form_vocabulary(form: &HashMap<String, String>) -> Vocabulary {
+    Vocabulary::parse(form.get("vocabulary").map_or("", String::as_str))
 }
 
 pub(super) fn build_options(
@@ -104,6 +115,7 @@ pub(super) fn build_options(
         translate: values.bool("translate"),
         threads: values.i32("n_threads"),
         prompt: values.string("prompt"),
+        vocabulary: form_vocabulary(form).terms().to_vec(),
         verbose,
         temperature: values.f32("temperature"),
         max_text_ctx: values.i32("max_text_ctx"),

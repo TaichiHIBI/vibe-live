@@ -31,6 +31,8 @@ mod kv;
 mod mel;
 #[cfg(feature = "ffi")]
 mod model;
+#[cfg_attr(not(feature = "ffi"), allow(dead_code))]
+mod prompt;
 #[cfg(feature = "ffi")]
 mod sampling;
 #[cfg(feature = "ffi")]
@@ -184,6 +186,9 @@ pub struct FullParams {
 
     pub initial_prompt: Option<String>,
     pub carry_initial_prompt: bool,
+    /// Terms kept at the head of every window's prompt, in front of the rolling
+    /// context, instead of rolling out with it.
+    pub vocabulary: Vec<String>,
 
     /// None or "auto" triggers language auto-detection on multilingual models.
     pub language: Option<String>,
@@ -228,6 +233,7 @@ impl Default for FullParams {
             tdrz_enable: false,
             initial_prompt: None,
             carry_initial_prompt: false,
+            vocabulary: Vec::new(),
             language: Some("en".to_string()),
             detect_language: false,
             suppress_blank: true,

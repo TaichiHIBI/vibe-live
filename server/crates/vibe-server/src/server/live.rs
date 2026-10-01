@@ -23,6 +23,7 @@ use crate::cli::AppConfig;
 use crate::engine::Engine;
 use crate::server::unload_timeout::ModelLease;
 use crate::server::{error, format, AppState};
+use crate::vocabulary::Vocabulary;
 
 const SAMPLE_RATE: usize = vad_rs::SAMPLE_RATE;
 
@@ -86,6 +87,10 @@ struct StartMessage {
     vad_model: String,
     #[serde(default)]
     prompt: Option<String>,
+    /// A word list (see `crate::vocabulary`): its terms are pinned in front of
+    /// Whisper's prompt, its rules rewrite every engine's lines.
+    #[serde(default)]
+    vocabulary: Option<String>,
     /// `fixed` (default), `auto`, or `off`; see `PartialMode`.
     #[serde(default)]
     partial_mode: Option<String>,
@@ -246,6 +251,7 @@ struct Worker<'a> {
     vad: vad_rs::Vad,
     options: TranscribeOptions,
     prompts: bool,
+    vocabulary: Vocabulary,
     events: EventSender,
     /// Audio after the last finalised utterance.
     buffer: Vec<f32>,
@@ -260,7 +266,8 @@ struct Worker<'a> {
     last_decode: Duration,
     last_partial_at: Instant,
     last_partial_text: String,
-    /// The final text so far, for Whisper's prompt.
+    /// The final text so far, for Whisper's prompt (the word list is pinned
+    /// apart from it, so it never rolls out).
     said: String,
     /// The last final lines, joined, for cutting repeats off the next decode.
     committed_text: String,
@@ -291,12 +298,14 @@ fn run_worker(mut model: ModelLease, start: StartMessage, rx: mpsc::Receiver<Inp
         .map(str::trim)
         .filter(|prompt| !prompt.is_empty() && prompts)
         .map(str::to_owned);
+    let vocabulary = Vocabulary::parse(start.vocabulary.as_deref().unwrap_or_default());
     let options = TranscribeOptions {
         language: start.language.filter(|language| !language.is_empty()),
         detect_language: start.detect_language,
         vad_model_path: Some(start.vad_model),
         verbose: config.verbose(),
         prompt: prompt.clone(),
+        vocabulary: if prompts { vocabulary.terms().to_vec() } else { Vec::new() },
         ..TranscribeOptions::default()
     };
     let mut worker = Worker {
@@ -304,6 +313,7 @@ fn run_worker(mut model: ModelLease, start: StartMessage, rx: mpsc::Receiver<Inp
         vad,
         options,
         prompts,
+        vocabulary,
         events,
         buffer: Vec::new(),
         base: 0,
@@ -585,9 +595,11 @@ impl Worker<'_> {
         let mut lines: Vec<Segment> = result
             .segments
             .into_iter()
+            // Rewritten first, so the repeat cut, the partials and the prompt all see the term.
             .map(|segment| Segment {
                 start: segment.start + offset_cs,
                 end: segment.end + offset_cs,
+                text: self.vocabulary.apply(&segment.text),
                 ..segment
             })
             .filter(|segment| segment.end > committed_cs + COMMIT_EPSILON_CS)

@@ -148,13 +148,28 @@ pub(crate) fn full(
 
     let max_prompt_ctx = params.n_max_text_ctx.min(model.hparams.n_text_ctx / 2) as usize;
 
+    // A word list takes the static slot; the initial prompt then rolls, carried or not.
+    let vocabulary = state
+        .pinned_vocabulary
+        .tokens(&params.vocabulary, max_prompt_ctx, |text| model.vocab.tokenize(text))
+        .to_vec();
+    let pinned = !vocabulary.is_empty();
+    if pinned {
+        state.prompt_past0 = vocabulary;
+    } else if state.prompt_past0_pinned {
+        // An earlier call's list, kept by `no_context = false`, is not a carried prompt.
+        state.prompt_past0.clear();
+    }
+    state.prompt_past0_pinned = pinned;
+    let carry = params.carry_initial_prompt && !pinned;
+
     // initial prompt
     let mut prompt_tokens: Vec<i32> = Vec::new();
     if let Some(text) = &params.initial_prompt {
         prompt_tokens = model.vocab.tokenize(text);
     }
     if !prompt_tokens.is_empty() {
-        if params.carry_initial_prompt {
+        if carry {
             if state.prompt_past0.is_empty() {
                 let max_tokens = max_prompt_ctx.saturating_sub(1).max(1);
                 if prompt_tokens.len() > max_tokens {
@@ -209,6 +224,8 @@ pub(crate) fn full(
 
     let mut seek = seek_start;
     let mut prompt: Vec<i32> = Vec::with_capacity(model.hparams.n_text_ctx as usize);
+    // How much of `prompt` after <|startofprev|> is the static slot.
+    let mut n_take0 = 0usize;
 
     // main loop over the audio
     while seek + delta_min < seek_end {
@@ -225,9 +242,11 @@ pub(crate) fn full(
 
         encode(model, state, rt, seek, params.n_threads)?;
 
-        // drop stale context for a trailing very short window
+        // drop stale context for a trailing very short window; a word list is not context
         if seek > seek_start && seek + 500 >= seek_end {
-            state.prompt_past0.clear();
+            if !pinned {
+                state.prompt_past0.clear();
+            }
             state.prompt_past1.clear();
         }
 
@@ -270,16 +289,19 @@ pub(crate) fn full(
             // build the prompt for this iteration
             {
                 prompt.clear();
-                if params.n_max_text_ctx > 0 && t_cur < HISTORY_CONDITIONING_TEMP_CUTOFF {
-                    let can_take0 = params.carry_initial_prompt && !state.prompt_past0.is_empty();
-                    let can_take1 = !state.prompt_past1.is_empty();
-                    if max_prompt_ctx > 0 && (can_take0 || can_take1) {
-                        prompt.push(model.vocab.token_prev);
-                        let mut n_take0 = 0usize;
-                        if can_take0 {
-                            n_take0 = state.prompt_past0.len();
-                            prompt.extend_from_slice(&state.prompt_past0);
-                        }
+                n_take0 = 0;
+                // A fallback drops the history, which may be what loops; a word list is not history
+                // and stays, since a fallback is where the decode struggles.
+                let history = params.n_max_text_ctx > 0 && t_cur < HISTORY_CONDITIONING_TEMP_CUTOFF;
+                let can_take0 = !state.prompt_past0.is_empty() && (pinned || (carry && history));
+                let can_take1 = history && !state.prompt_past1.is_empty();
+                if max_prompt_ctx > 0 && (can_take0 || can_take1) {
+                    prompt.push(model.vocab.token_prev);
+                    if can_take0 {
+                        n_take0 = state.prompt_past0.len();
+                        prompt.extend_from_slice(&state.prompt_past0);
+                    }
+                    if can_take1 {
                         let n_take1 = max_prompt_ctx
                             .saturating_sub(n_take0)
                             .saturating_sub(1)
@@ -600,12 +622,11 @@ pub(crate) fn full(
                 && best_decoder.sequence.avg_logprobs < f64::from(params.logprob_thold);
 
             // update rolling context
-            let past1_from_prompt: Vec<i32> =
-                if !params.carry_initial_prompt && !prompt.is_empty() && prompt[0] == model.vocab.token_prev {
-                    prompt[1..prompt.len() - prompt_init.len()].to_vec()
-                } else {
-                    Vec::new()
-                };
+            let past1_from_prompt: Vec<i32> = if !carry && !prompt.is_empty() && prompt[0] == model.vocab.token_prev {
+                prompt[1 + n_take0..prompt.len() - prompt_init.len()].to_vec()
+            } else {
+                Vec::new()
+            };
             state.prompt_past1 = past1_from_prompt;
             if !is_no_speech {
                 for token in &tokens_cur[..result_len] {

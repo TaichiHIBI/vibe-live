@@ -199,6 +199,9 @@ pub(crate) struct State {
     /// Static (initial prompt) and rolling text context, kept across calls.
     pub prompt_past0: Vec<i32>,
     pub prompt_past1: Vec<i32>,
+    pub pinned_vocabulary: crate::prompt::PinnedVocabulary,
+    /// `prompt_past0` holds a word list rather than a carried initial prompt.
+    pub prompt_past0_pinned: bool,
 
     // timing accumulators (microseconds)
     pub t_mel_us: u128,
@@ -373,6 +376,8 @@ impl State {
                 lang_id: 0,
                 prompt_past0: Vec::new(),
                 prompt_past1: Vec::new(),
+                pinned_vocabulary: Default::default(),
+                prompt_past0_pinned: false,
                 t_mel_us: 0,
                 t_encode_us: 0,
                 t_decode_us: 0,

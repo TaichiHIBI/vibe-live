@@ -3,6 +3,7 @@ use clap::{Parser, Subcommand};
 use whisper_rs::{ContextOptions, TranscribeOptions};
 
 use crate::server::format;
+use crate::vocabulary::Vocabulary;
 use crate::{audio, pull, server};
 
 const VERSION: &str = match option_env!("VIBE_SERVER_VERSION") {
@@ -42,6 +43,9 @@ enum Command {
         threads: i32,
         #[arg(long)]
         prompt: Option<String>,
+        /// A word list: terms separated by commas, or `TERM = heard, heard` lines.
+        #[arg(long)]
+        vocabulary: Option<String>,
         #[arg(long, default_value_t = 0.0)]
         temperature: f32,
         #[arg(long, default_value_t = 0)]
@@ -116,6 +120,7 @@ pub async fn run() -> anyhow::Result<()> {
             translate,
             threads,
             prompt,
+            vocabulary,
             temperature,
             max_text_ctx,
             word_timestamps,
@@ -135,6 +140,7 @@ pub async fn run() -> anyhow::Result<()> {
                     translate,
                     threads,
                     prompt,
+                    vocabulary,
                     temperature,
                     max_text_ctx,
                     word_timestamps,
@@ -181,7 +187,8 @@ async fn transcribe_command(args: TranscribeArgs, config: AppConfig) -> anyhow::
         },
     )
     .inspect_err(|err| tracing::error!(model = args.model, "failed to load model: {err:#}"))?;
-    let result = ctx
+    let vocabulary = Vocabulary::parse(args.vocabulary.as_deref().unwrap_or_default());
+    let mut result = ctx
         .transcribe(
             &samples,
             TranscribeOptions {
@@ -190,6 +197,7 @@ async fn transcribe_command(args: TranscribeArgs, config: AppConfig) -> anyhow::
                 translate: args.translate,
                 threads: args.threads,
                 prompt: args.prompt,
+                vocabulary: vocabulary.terms().to_vec(),
                 verbose: config.verbose(),
                 temperature: args.temperature,
                 max_text_ctx: args.max_text_ctx,
@@ -208,6 +216,9 @@ async fn transcribe_command(args: TranscribeArgs, config: AppConfig) -> anyhow::
             },
         )
         .inspect_err(|err| tracing::error!("transcription failed: {err:#}"))?;
+    for segment in &mut result.segments {
+        segment.text = vocabulary.apply(&segment.text);
+    }
 
     if args.word_timestamps {
         // whisper.cpp emits one segment per word here, plus a leading empty one for
@@ -257,6 +268,7 @@ struct TranscribeArgs {
     translate: bool,
     threads: i32,
     prompt: Option<String>,
+    vocabulary: Option<String>,
     temperature: f32,
     max_text_ctx: i32,
     word_timestamps: bool,

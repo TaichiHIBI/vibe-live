@@ -197,6 +197,7 @@ fn full_params(options: &TranscribeOptions) -> FullParams {
 
     params.language = options.language.clone();
     params.initial_prompt = options.prompt.clone();
+    params.vocabulary = options.vocabulary.clone();
     params
 }
 

@@ -10,7 +10,7 @@ use whisper_rs::StreamCallbacks;
 
 use crate::cli::AppConfig;
 use crate::server::diarization;
-use crate::server::transcription::build_options;
+use crate::server::transcription::{build_options, form_vocabulary};
 use crate::server::unload_timeout::ModelLease;
 use crate::server::{error, format};
 
@@ -38,6 +38,7 @@ pub(super) fn stream_transcription(
         )));
     }
 
+    let vocabulary = form_vocabulary(&form);
     let opts = build_options(&form, config.verbose(), stable_timestamps, vad_model_path);
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Result<bytes::Bytes, std::convert::Infallible>>();
     let aborted = Arc::new(AtomicBool::new(false));
@@ -61,6 +62,7 @@ pub(super) fn stream_transcription(
             return;
         };
 
+        let vocabulary = &vocabulary;
         let result = ctx.transcribe_stream(
             &samples,
             opts,
@@ -85,7 +87,7 @@ pub(super) fn stream_transcription(
                         "type": "segment",
                         "start": start,
                         "end": end,
-                        "text": segment.text,
+                        "text": vocabulary.apply(&segment.text),
                         "no_speech_prob": segment.no_speech_prob,
                     });
                     if let Some(speaker) = format::match_speaker(start, end, &segment_diar_segments) {
@@ -107,7 +109,7 @@ pub(super) fn stream_transcription(
                     &tx,
                     serde_json::json!({
                         "type": "result",
-                        "text": result.text(),
+                        "text": result.segments.iter().map(|segment| vocabulary.apply(&segment.text)).collect::<String>(),
                     }),
                 );
             }
