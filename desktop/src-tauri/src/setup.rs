@@ -33,6 +33,8 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(Mutex::new(ServerState { process: None }));
     app.manage(crate::dictation_indicator::DictationIndicatorRuntime::default());
 
+    // Before the store loads: it would otherwise keep, and later save, an empty one.
+    let imported = crate::live_import::import_released_settings(app);
     let store = app.store(STORE_FILENAME)?;
 
     // Setup logging to terminal
@@ -43,8 +45,16 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     crate::logging::setup_logging(app.handle(), store).unwrap();
     crate::cleaner::clean_old_logs(app.handle()).log_error();
     crate::cleaner::clean_old_files().log_error();
-    crate::cleaner::clean_updater_files().log_error();
+    // The live build has no updater, and `vibe*-updater*` would match the released app's files.
+    if app.config().identifier == crate::live_import::RELEASED_IDENTIFIER {
+        crate::cleaner::clean_updater_files().log_error();
+    }
     tracing::debug!("Vibe App Running");
+    match imported {
+        Ok(true) => tracing::info!("imported the released app's settings"),
+        Ok(false) => {}
+        Err(error) => tracing::error!("could not import the released app's settings: {:?}", error),
+    }
 
     // Re-applying an existing registration upgrades installs created before the hidden launch
     // argument was added. `enable` overwrites the platform entry while preserving its enabled

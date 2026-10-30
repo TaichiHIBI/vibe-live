@@ -13,6 +13,7 @@ mod error;
 mod ffmpeg;
 mod handoff;
 mod keepawake;
+mod live_import;
 mod logging;
 mod meeting_prompt;
 mod server;
@@ -41,6 +42,11 @@ async fn main() -> Result<()> {
     // Attach console in Windows:
     #[cfg(all(windows, not(debug_assertions)))]
     cli::attach_console();
+
+    let context = tauri::generate_context!();
+    if context.config().identifier != live_import::RELEASED_IDENTIFIER {
+        ffmpeg::set_temp_prefix("vibe-live_temp");
+    }
 
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()
@@ -175,7 +181,7 @@ async fn main() -> Result<()> {
             meeting_prompt::dismiss_meeting_prompt,
             meeting_prompt::meeting_prompt_ready
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application");
 
     app.run(|app, event| match event {

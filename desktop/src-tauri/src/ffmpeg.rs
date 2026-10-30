@@ -5,7 +5,21 @@ use rand::Rng;
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use which::which;
+
+/// The live build runs beside the released app and shares its temp dir. Each app's startup
+/// cleanup deletes every older folder under its own prefix, so a different prefix keeps one
+/// app from deleting the other's recording in progress.
+static TEMP_PREFIX: OnceLock<&'static str> = OnceLock::new();
+
+pub fn set_temp_prefix(prefix: &'static str) {
+    let _ = TEMP_PREFIX.set(prefix);
+}
+
+pub fn temp_prefix() -> &'static str {
+    TEMP_PREFIX.get().copied().unwrap_or("vibe_temp")
+}
 
 pub fn get_local_time() -> String {
     let now = Local::now();
@@ -32,7 +46,7 @@ pub fn get_vibe_temp_folder() -> PathBuf {
     use chrono::Local;
     let current_datetime = Local::now();
     let formatted_datetime = current_datetime.format("%Y-%m-%d").to_string();
-    let dir = std::env::temp_dir().join(format!("vibe_temp_{}", formatted_datetime));
+    let dir = std::env::temp_dir().join(format!("{}_{}", temp_prefix(), formatted_datetime));
     if std::fs::create_dir_all(&dir).is_ok() {
         return dir;
     }

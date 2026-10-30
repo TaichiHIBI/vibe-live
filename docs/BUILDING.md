@@ -48,8 +48,9 @@ pnpm exec tauri dev    # or: pnpm exec tauri build
 x86_64-pc-windows-msvc` — which is how the release workflow uses it. Without one
 it fetches for this machine.
 
-On macOS, `chore upgrade` builds the app, replaces `/Applications/vibe.app` and
-relaunches it.
+On macOS, `chore upgrade` builds the app as vibe-live (`tauri.live.conf.json`: its
+own name and identifier, updater off), replaces `/Applications/vibe-live.app` and
+relaunches it. A released `/Applications/vibe.app` is left alone.
 
 ## Build the server locally (dev)
 

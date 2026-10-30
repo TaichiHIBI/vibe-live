@@ -40,7 +40,7 @@ pub fn clean_old_files() -> Result<()> {
     // Remove suffix
     let temp_dir = temp_dir.strip_suffix('/').unwrap_or(temp_dir);
     let temp_dir = temp_dir.strip_suffix('\\').unwrap_or(temp_dir);
-    let pattern = format!("{}/vibe_temp*", temp_dir);
+    let pattern = format!("{}/{}*", temp_dir, crate::ffmpeg::temp_prefix());
     tracing::debug!("searching old files in {}", pattern);
     for path in glob::glob(&pattern)? {
         let path = path?;

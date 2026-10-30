@@ -144,24 +144,27 @@ task build {
     pnpm exec tauri build
 }
 
-# Rebuild vibe.app, replace the installed one and relaunch it (macOS).
+# Rebuild vibe-live.app, replace the installed one and relaunch it (macOS).
+# tauri.live.conf.json gives this branch its own name and identifier and turns the
+# updater off: under the released ones, accepting the released update replaced the
+# live build. The released vibe.app is left alone beside it.
 task upgrade {
-    # The updater artifacts are skipped: signing them needs the CI private key.
+    # The config also skips the updater artifacts: signing them needs the CI private key.
     setup
     cd desktop
-    pnpm exec tauri build --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'
+    pnpm exec tauri build --bundles app --config "$ROOT/desktop/src-tauri/tauri.live.conf.json"
     cd $ROOT
-    try osascript -e 'quit app "vibe"'
-    remove /Applications/vibe.app
-    # Moved, not copied: a second vibe.app left under target/ shows up in Spotlight beside
-    # the installed one. The next build writes the bundle again.
-    move target/release/bundle/macos/vibe.app /Applications/vibe.app
-    open /Applications/vibe.app
-    echo "vibe upgraded and relaunched"
+    try osascript -e 'quit app "vibe-live"'
+    remove /Applications/vibe-live.app
+    # Moved, not copied: a second vibe-live.app left under target/ shows up in Spotlight
+    # beside the installed one. The next build writes the bundle again.
+    move target/release/bundle/macos/vibe-live.app /Applications/vibe-live.app
+    open /Applications/vibe-live.app
+    echo "vibe-live upgraded and relaunched"
 }
 
-# Rebuild the NSIS installer, install it over the current vibe and relaunch it:
-# `upgrade` for Windows.
+# Rebuild the NSIS installer, install it over the current vibe-live and relaunch it:
+# `upgrade` for Windows, with the same tauri.live.conf.json.
 task upgrade-windows {
     if $OS != windows { fail "upgrade-windows is for Windows; use upgrade on macOS" }
     setup
@@ -171,13 +174,13 @@ task upgrade-windows {
     # An older version's installer left in the folder would be picked up below.
     remove target/release/bundle/nsis
     cd desktop
-    pnpm exec tauri build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
+    pnpm exec tauri build --bundles nsis --config "$ROOT/desktop/src-tauri/tauri.live.conf.json"
     cd "$ROOT"
     installer=$(find "$ROOT/target/release/bundle/nsis" *-setup.exe)
-    # /P installs without questions: it closes a running vibe and reuses the folder an
+    # /P installs without questions: it closes a running vibe-live and reuses the folder an
     # earlier install chose. /R starts the app when it is done.
     "$installer" /P /R
-    echo "vibe installed and relaunched"
+    echo "vibe-live installed and relaunched"
 }
 
 # Stop before a long build on what a Windows build needs but cannot fetch itself.

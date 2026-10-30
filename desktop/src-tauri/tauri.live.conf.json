@@ -1,0 +1,12 @@
+{
+	"productName": "vibe-live",
+	"identifier": "github.com.taichihibi.vibe-live",
+	"bundle": {
+		"createUpdaterArtifacts": false
+	},
+	"plugins": {
+		"updater": {
+			"endpoints": []
+		}
+	}
+}
