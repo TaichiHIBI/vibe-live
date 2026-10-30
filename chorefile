@@ -160,16 +160,52 @@ task upgrade {
     echo "vibe upgraded and relaunched"
 }
 
-# Build this branch with live transcription and install it (macOS). The
-# released server has no live route, so the sidecar is built from server/
-# rather than taken from the pinned release. See docs/LIVE-SETUP.md.
+# Rebuild the NSIS installer, install it over the current vibe and relaunch it:
+# `upgrade` for Windows.
+task upgrade-windows {
+    if $OS != windows { fail "upgrade-windows is for Windows; use upgrade on macOS" }
+    setup
+    # rustls pulls in aws-lc-sys, whose assembly needs NASM; this lets it use the
+    # objects it ships instead when NASM is not on PATH.
+    env AWS_LC_SYS_PREBUILT_NASM 1
+    # An older version's installer left in the folder would be picked up below.
+    remove target/release/bundle/nsis
+    cd desktop
+    pnpm exec tauri build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
+    cd "$ROOT"
+    installer=$(find "$ROOT/target/release/bundle/nsis" *-setup.exe)
+    # /P installs without questions: it closes a running vibe and reuses the folder an
+    # earlier install chose. /R starts the app when it is done.
+    "$installer" /P /R
+    echo "vibe installed and relaunched"
+}
+
+# Stop before a long build on what a Windows build needs but cannot fetch itself.
+task windows-prereqs {
+    # Programs run without a shell, so Windows finds only .exe files on PATH: the
+    # pnpm.cmd that npm and corepack install is never found. Standalone pnpm is an .exe.
+    if !which pnpm.exe { fail "pnpm.exe is not on PATH; install it with: winget install -e --id pnpm.pnpm" }
+    # ggml-rs-sys runs bindgen in the server build, which loads libclang.
+    if !env LIBCLANG_PATH && !exists "C:/Program Files/LLVM/bin/libclang.dll" {
+        fail "libclang was not found; install LLVM with: winget install -e --id LLVM.LLVM (or set LIBCLANG_PATH)"
+    }
+}
+
+# Build this branch with live transcription and install it (macOS or Windows).
+# The released server has no live route, so the sidecar is built from server/
+# rather than taken from the pinned release. See docs/LIVE-SETUP.md and
+# docs/LIVE-SETUP-WINDOWS.md.
 task live-install {
-    if $OS != macos { fail "live-install is for macOS; the live build is only tested there" }
+    if $OS != macos && $OS != windows { fail "live-install is for macOS and Windows; the live build is not tested on $OS" }
+    # server-build and the server's fetch-libs write `cd $ROOT` and `$ROOT/...` unquoted,
+    # which split at a space; a Windows user folder often has one.
+    if "$ROOT" contains " " { fail "the repository path has a space ($ROOT); clone it where there is none, e.g. C:/vibe-live" }
+    if $OS == windows { windows-prereqs }
     install
     # setup still runs for ffmpeg; server-build then replaces the released server.
     setup
     server-build
-    upgrade
+    if $OS == windows { upgrade-windows } else { upgrade }
 }
 
 # Run the frontend tests.

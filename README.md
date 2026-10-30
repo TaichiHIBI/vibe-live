@@ -25,7 +25,7 @@
 
 <hr />
 
-> **このフォーク(`live` ブランチ)について**: ライブ文字起こしを追加しています。公式配布版にはこの機能がないため、ソースからビルドしてください。手順: [docs/LIVE-SETUP.md](docs/LIVE-SETUP.md)
+> **このフォーク(`live` ブランチ)について**: ライブ文字起こしを追加しています。公式配布版にはこの機能がないため、ソースからビルドしてください。手順: [docs/LIVE-SETUP.md](docs/LIVE-SETUP.md)(macOS)、[docs/LIVE-SETUP-WINDOWS.md](docs/LIVE-SETUP-WINDOWS.md)(Windows)
 
 ## Screenshots
 

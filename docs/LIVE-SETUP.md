@@ -8,6 +8,7 @@
 - 空き容量: 13 GB 程度(ビルド成果物 約11 GB + モデル 約1.6 GB)
 - 時間: 初回ビルドは数十分かかります
 
+Windows の場合は [LIVE-SETUP-WINDOWS.md](LIVE-SETUP-WINDOWS.md) を参照してください。
 設計やプロトコルの詳細は [LIVE.md](LIVE.md) を参照してください。
 
 ## 1. 必要なツールを入れる(初回のみ)
