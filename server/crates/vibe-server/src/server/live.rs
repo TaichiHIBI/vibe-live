@@ -600,6 +600,9 @@ impl Worker<'_> {
                 start: segment.start + offset_cs,
                 end: segment.end + offset_cs,
                 text: self.vocabulary.apply(&segment.text),
+                // Their times are on the slice's clock and their text is the unrewritten one;
+                // live sends lines only, so they are dropped rather than shifted.
+                words: Vec::new(),
                 ..segment
             })
             .filter(|segment| segment.end > committed_cs + COMMIT_EPSILON_CS)

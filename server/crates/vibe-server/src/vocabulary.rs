@@ -112,6 +112,19 @@ impl Vocabulary {
         out.push_str(&text[copied..]);
         out
     }
+
+    /// Rewrite a segment's text, and drop its word timings when a rule changed it.
+    ///
+    /// Speaker attribution rebuilds a segment split at a speaker change from its
+    /// words, which still spell what the engine heard, so the rewrite would be
+    /// lost. Without words the segment stays whole and keeps the rewritten text.
+    pub fn apply_to_segment(&self, segment: &mut whisper_rs::Segment) {
+        let text = self.apply(&segment.text);
+        if text != segment.text {
+            segment.text = text;
+            segment.words.clear();
+        }
+    }
 }
 
 /// Whether `key` starts at `chars[i]`, the characters `apply` matches against.
@@ -166,6 +179,38 @@ mod tests {
         assert_eq!(vocabulary.apply("single cell RNA sequencing"), "single cell RNA sequencing");
         assert_eq!(vocabulary.apply("genes and gene"), "genes and Gene");
         assert_eq!(vocabulary.apply("ｇｅｎｅｓ"), "ｇｅｎｅｓ");
+    }
+
+    fn segment(text: &str, words: &[&str]) -> whisper_rs::Segment {
+        whisper_rs::Segment {
+            start: 0,
+            end: 100,
+            text: text.to_owned(),
+            no_speech_prob: 0.0,
+            words: words
+                .iter()
+                .enumerate()
+                .map(|(at, word)| whisper_rs::Word {
+                    start: at as i64 * 10,
+                    end: at as i64 * 10 + 10,
+                    text: (*word).to_owned(),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_rewritten_segment_loses_its_words_so_attribution_keeps_it_whole() {
+        let vocabulary = Vocabulary::parse("UMAP = ユーマップ");
+        let mut rewritten = segment("ユーマップで見る", &["ユーマップで", "見る"]);
+        vocabulary.apply_to_segment(&mut rewritten);
+        assert_eq!(rewritten.text, "UMAPで見る");
+        assert!(rewritten.words.is_empty());
+
+        let mut untouched = segment("そのまま見る", &["そのまま", "見る"]);
+        vocabulary.apply_to_segment(&mut untouched);
+        assert_eq!(untouched.text, "そのまま見る");
+        assert_eq!(untouched.words.len(), 2);
     }
 
     #[test]

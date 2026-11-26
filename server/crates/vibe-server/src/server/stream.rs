@@ -12,7 +12,7 @@ use crate::cli::AppConfig;
 use crate::server::diarization;
 use crate::server::transcription::{build_options, form_vocabulary};
 use crate::server::unload_timeout::ModelLease;
-use crate::server::{error, format};
+use crate::server::{error, format, speakers};
 
 pub(super) fn stream_transcription(
     config: AppConfig,
@@ -39,7 +39,13 @@ pub(super) fn stream_transcription(
     }
 
     let vocabulary = form_vocabulary(&form);
-    let opts = build_options(&form, config.verbose(), stable_timestamps, vad_model_path);
+    let opts = build_options(
+        &form,
+        config.verbose(),
+        stable_timestamps,
+        vad_model_path,
+        !diar_segments.is_empty(),
+    );
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Result<bytes::Bytes, std::convert::Infallible>>();
     let aborted = Arc::new(AtomicBool::new(false));
     let abort_for_progress = Arc::clone(&aborted);
@@ -80,21 +86,25 @@ pub(super) fn stream_transcription(
                         abort_for_progress.store(true, Ordering::SeqCst);
                     }
                 })),
-                on_segment: Some(Box::new(move |segment| {
-                    let start = format::cs_to_seconds(segment.start);
-                    let end = format::cs_to_seconds(segment.end);
-                    let mut event = serde_json::json!({
-                        "type": "segment",
-                        "start": start,
-                        "end": end,
-                        "text": vocabulary.apply(&segment.text),
-                        "no_speech_prob": segment.no_speech_prob,
-                    });
-                    if let Some(speaker) = format::match_speaker(start, end, &segment_diar_segments) {
-                        event["speaker"] = serde_json::json!(speaker);
-                    }
-                    if send_event(&segment_tx, event).is_err() {
-                        abort_for_segment.store(true, Ordering::SeqCst);
+                on_segment: Some(Box::new(move |mut segment| {
+                    // Rewritten before attribution, which would rebuild split runs from the heard words.
+                    vocabulary.apply_to_segment(&mut segment);
+                    // One event per speaker run, so a segment spanning speakers arrives split.
+                    for turn in speakers::attribute(&segment, &segment_diar_segments) {
+                        let mut event = serde_json::json!({
+                            "type": "segment",
+                            "start": format::cs_to_seconds(turn.start),
+                            "end": format::cs_to_seconds(turn.end),
+                            "text": turn.text,
+                            "no_speech_prob": turn.no_speech_prob,
+                        });
+                        if let Some(speaker) = turn.speaker {
+                            event["speaker"] = serde_json::json!(speaker);
+                        }
+                        if send_event(&segment_tx, event).is_err() {
+                            abort_for_segment.store(true, Ordering::SeqCst);
+                            return;
+                        }
                     }
                 })),
                 should_abort: Some(Box::new(move || {

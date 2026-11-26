@@ -3,6 +3,7 @@ mod form;
 pub(crate) mod format;
 mod live;
 mod routes;
+mod speakers;
 mod stream;
 mod transcription;
 pub(crate) mod unload_timeout;
