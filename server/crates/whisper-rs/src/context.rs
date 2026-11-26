@@ -139,6 +139,24 @@ fn words(segment: &FullSegment, vocab: &Vocab) -> Vec<Word> {
     words
 }
 
+/// Percent of the whole file done when region `index` of `regions` is `within` percent done.
+fn region_progress(index: usize, regions: usize, within: i32) -> i32 {
+    let within = within.clamp(0, 100) as usize;
+    ((index * 100 + within) / regions.max(1)).min(100) as i32
+}
+
+/// A segment of the region that starts at `t0cs`, on the whole file's clock.
+fn shifted(segment: &FullSegment, vocab: &Vocab, t0cs: i64) -> Segment {
+    let mut segment = convert(segment, vocab);
+    segment.start += t0cs;
+    segment.end += t0cs;
+    for word in &mut segment.words {
+        word.start += t0cs;
+        word.end += t0cs;
+    }
+    segment
+}
+
 /// The stable-timestamps path: VAD the audio, transcribe each speech segment
 /// on its own 30-second-free window and shift the timestamps back. Ported
 /// from the previous `stable.rs`.
@@ -178,28 +196,31 @@ fn transcribe_stable_timestamps(
 
         let decoded = {
             let mut engine_callbacks = FullCallbacks::default();
+            // The VAD here merges every gap, so one region is usually the whole recording: the
+            // engine's progress and segments are passed on as they come, or a long file sits at
+            // 0% with nothing on screen until it is done.
+            if let Some(on_progress) = callbacks.on_progress.as_mut() {
+                engine_callbacks.on_progress = Some(Box::new(move |progress: i32| {
+                    on_progress(region_progress(index, n_vad_segments, progress))
+                }));
+            }
+            if let Some(on_segment) = callbacks.on_segment.as_mut() {
+                engine_callbacks.on_new_segment = Some(Box::new(move |segment: &FullSegment| {
+                    on_segment(shifted(segment, vocab, t0cs))
+                }));
+            }
             if let Some(should_abort) = callbacks.should_abort.as_mut() {
                 engine_callbacks.should_abort = Some(Box::new(&mut **should_abort));
             }
             whisper.full_stream(&params, window, &mut engine_callbacks)?
         };
 
-        for segment in &decoded {
-            let mut segment = convert(segment, vocab);
-            segment.start += t0cs;
-            segment.end += t0cs;
-            for word in &mut segment.words {
-                word.start += t0cs;
-                word.end += t0cs;
-            }
-            if let Some(on_segment) = callbacks.on_segment.as_mut() {
-                on_segment(segment.clone());
-            }
-            result.segments.push(segment);
-        }
+        result
+            .segments
+            .extend(decoded.iter().map(|segment| shifted(segment, vocab, t0cs)));
 
         if let Some(on_progress) = callbacks.on_progress.as_mut() {
-            on_progress(((index + 1) * 100 / n_vad_segments) as i32);
+            on_progress(region_progress(index + 1, n_vad_segments, 0));
         }
     }
 
@@ -334,6 +355,20 @@ extern "C" fn ggml_abort_callback(message: *const c_char) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn region_progress_moves_within_a_region() {
+        // One region, the usual case: the engine's own percentage.
+        assert_eq!(region_progress(0, 1, 0), 0);
+        assert_eq!(region_progress(0, 1, 37), 37);
+        assert_eq!(region_progress(1, 1, 0), 100);
+        // Four regions: the third, half done.
+        assert_eq!(region_progress(2, 4, 50), 62);
+        // Out-of-range engine values stay within 0..=100.
+        assert_eq!(region_progress(0, 2, 150), 50);
+        assert_eq!(region_progress(3, 2, 0), 100);
+        assert_eq!(region_progress(0, 0, 10), 10);
+    }
 
     #[test]
     fn decoder_options_are_capped_for_both_sampling_strategies() {
