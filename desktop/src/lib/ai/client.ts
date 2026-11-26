@@ -5,6 +5,34 @@ import { PLACEHOLDERS, type AiConnection } from './config'
 const MAX_OUTPUT_TOKENS = 8_192
 const SAFETY_TOKENS = 1_024
 const BYTES_PER_TOKEN = 4
+/**
+ * Claude's output ceilings. The local one above is about fitting a small context; Claude's
+ * window is far larger, and a model that thinks first (Sonnet 5.5 does unless told otherwise)
+ * spends the same allowance on its thinking, so 8k cut long summaries off mid-sentence. A
+ * stream has no request timeout to stay under; a one-shot request keeps to less.
+ */
+const CLAUDE_STREAM_OUTPUT_TOKENS = 32_000
+const CLAUDE_ASK_OUTPUT_TOKENS = 16_000
+
+/**
+ * The answer stopped at the output ceiling instead of ending; `text` is what arrived. Thrown so
+ * no caller takes it for a whole answer: one that can use a partial answer catches it and keeps
+ * `text`, the others report it as the error it is.
+ */
+export class OutputCutOff extends Error {
+	constructor(readonly text: string) {
+		super('The answer reached the output limit and was cut off')
+		this.name = 'OutputCutOff'
+	}
+}
+
+/** `text` when the answer ended on its own; a cut-off or a refusal is thrown instead. */
+function finished(label: string, text: string, stop: string | null | undefined) {
+	// Claude says max_tokens, OpenAI and Ollama say length.
+	if (stop === 'max_tokens' || stop === 'length') throw new OutputCutOff(text)
+	if (stop === 'refusal') throw new Error(`${label} declined to answer (stop reason: refusal)`)
+	return text
+}
 
 export interface AiClient {
 	/** The whole answer at once. */
@@ -135,7 +163,8 @@ class Ollama implements AiClient {
 			body: this.body(prompt, false),
 		})
 		if (!response.ok) throw await failure('Ollama', response)
-		return (await response.json())?.response ?? ''
+		const body = await response.json()
+		return finished('Ollama', body?.response ?? '', body?.done_reason)
 	}
 	async release() {
 		// An empty prompt with keep_alive 0 is Ollama's documented way to unload a model now.
@@ -154,10 +183,15 @@ class Ollama implements AiClient {
 		})
 		if (!response.ok) throw await failure('Ollama', response)
 		let text = ''
+		let stop: string | undefined
+		let streamError: Error | undefined
 		await readLines(response, (line) => {
 			if (!line.trim()) return
 			try {
-				const piece = JSON.parse(line)?.response
+				const event = JSON.parse(line)
+				if (event?.error) streamError = new Error(`Ollama: ${event.error}`)
+				if (event?.done_reason) stop = event.done_reason
+				const piece = event?.response
 				if (piece) {
 					text += piece
 					onToken(piece)
@@ -166,7 +200,8 @@ class Ollama implements AiClient {
 				// a partial line; the next read completes it
 			}
 		})
-		return text
+		if (streamError) throw streamError
+		return finished('Ollama', text, stop)
 	}
 }
 
@@ -191,18 +226,25 @@ class OpenAICompatible implements AiClient {
 	async ask(prompt: string) {
 		const response = await fetch(this.url(), { method: 'POST', headers: this.headers(), body: this.body(prompt, false) })
 		if (!response.ok) throw await failure('OpenAI', response)
-		return (await response.json()).choices?.[0]?.message?.content ?? ''
+		const choice = (await response.json()).choices?.[0]
+		return finished('OpenAI', choice?.message?.content ?? '', choice?.finish_reason)
 	}
 	async stream(prompt: string, onToken: (text: string) => void) {
 		const response = await fetch(this.url(), { method: 'POST', headers: this.headers(), body: this.body(prompt, true) })
 		if (!response.ok) throw await failure('OpenAI', response)
 		let text = ''
+		let stop: string | undefined
+		let streamError: Error | undefined
 		await readLines(response, (line) => {
 			if (!line.startsWith('data:')) return
 			const data = line.slice(5).trim()
 			if (data === '[DONE]') return
 			try {
-				const piece = JSON.parse(data).choices?.[0]?.delta?.content
+				const event = JSON.parse(data)
+				if (event?.error) streamError = new Error(`OpenAI: ${event.error.message ?? JSON.stringify(event.error)}`)
+				const choice = event.choices?.[0]
+				if (choice?.finish_reason) stop = choice.finish_reason
+				const piece = choice?.delta?.content
 				if (piece) {
 					text += piece
 					onToken(piece)
@@ -211,7 +253,8 @@ class OpenAICompatible implements AiClient {
 				// keep-alive or partial line
 			}
 		})
-		return text
+		if (streamError) throw streamError
+		return finished('OpenAI', text, stop)
 	}
 	async release() {
 		// Nothing to unload behind a hosted API.
@@ -226,7 +269,7 @@ class Claude implements AiClient {
 	private body(prompt: string, stream: boolean) {
 		return JSON.stringify({
 			model: this.connection.model,
-			max_tokens: outputTokens(this.connection.contextTokens),
+			max_tokens: stream ? CLAUDE_STREAM_OUTPUT_TOKENS : CLAUDE_ASK_OUTPUT_TOKENS,
 			stream,
 			messages: [{ role: 'user', content: prompt }],
 		})
@@ -234,16 +277,25 @@ class Claude implements AiClient {
 	async ask(prompt: string) {
 		const response = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: this.headers(), body: this.body(prompt, false) })
 		if (!response.ok) throw await failure('Claude', response)
-		return (await response.json()).content?.[0]?.text ?? ''
+		const message = await response.json()
+		// A model that thinks first puts a thinking block (no `text`) ahead of the answer.
+		const blocks: { text?: unknown }[] = Array.isArray(message?.content) ? message.content : []
+		const text = blocks.map((block) => (typeof block?.text === 'string' ? block.text : '')).join('')
+		return finished('Claude', text, message?.stop_reason)
 	}
 	async stream(prompt: string, onToken: (text: string) => void) {
 		const response = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: this.headers(), body: this.body(prompt, true) })
 		if (!response.ok) throw await failure('Claude', response)
 		let text = ''
+		let stop: string | undefined
+		let streamError: Error | undefined
 		await readLines(response, (line) => {
 			if (!line.startsWith('data:')) return
 			try {
 				const event = JSON.parse(line.slice(5).trim())
+				if (event?.type === 'message_delta' && event.delta?.stop_reason) stop = event.delta.stop_reason
+				// An overload or a server error mid-answer arrives as an event; the body then ends.
+				if (event?.type === 'error') streamError = new Error(`Claude: ${event.error?.type ?? 'error'} · ${event.error?.message ?? ''}`)
 				const piece = event?.type === 'content_block_delta' ? event.delta?.text : undefined
 				if (piece) {
 					text += piece
@@ -253,7 +305,8 @@ class Claude implements AiClient {
 				// partial line
 			}
 		})
-		return text
+		if (streamError) throw streamError
+		return finished('Claude', text, stop)
 	}
 	async release() {
 		// Nothing to unload behind a hosted API.

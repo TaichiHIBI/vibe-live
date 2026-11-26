@@ -1,10 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { m } from '~/paraglide/messages.js'
-import { appLanguageName, chunkLines, createClient, fillPrompt, inputBudgetBytes, utf8Bytes, type AiClient } from '~/lib/ai'
+import { appLanguageName, chunkLines, createClient, fillPrompt, inputBudgetBytes, OutputCutOff, utf8Bytes, type AiClient } from '~/lib/ai'
 import { asText } from '~/lib/transcript'
 import { usePreferenceProvider } from '~/providers/preference'
 import type { Job, TranscribeQueue } from './use-transcribe-queue'
+
+/** The answer, or what arrived of it when the model hit its output limit, and whether it did. */
+async function keepCutOff(run: () => Promise<string>): Promise<{ text: string; cutOff: boolean }> {
+	try {
+		return { text: await run(), cutOff: false }
+	} catch (error) {
+		if (error instanceof OutputCutOff) return { text: error.text, cutOff: true }
+		throw error
+	}
+}
+
+/** A cut-off answer is kept, with a line at its end saying so: it reads as complete otherwise. */
+function withNote(text: string, note: string | null) {
+	if (!note) return text
+	toast.warning(note, { position: 'bottom-center' })
+	return `${text}\n\n*${note}*`
+}
 
 export interface SummaryProgress {
 	/** Parts finished so far, out of `total`, when the transcript had to be summarized in parts. */
@@ -104,23 +121,30 @@ export function useSummaries(queue: TranscribeQueue): Summaries {
 				const frame = fillPrompt(template, { ...values, transcript: '' })
 				const chunks = chunkLines(transcriptOf(job).split('\n'), frame, connection.contextTokens)
 				let source = chunks[0]
+				// A part cut short still goes into the final summary, but the end of its section is
+				// missing from it, which the saved summary has to say.
+				let partCutOff = false
 				if (chunks.length > 1) {
 					const parts: string[] = []
 					for (const [index, chunk] of chunks.entries()) {
 						setProgressFor(job.id, { done: index, total: chunks.length })
-						parts.push((await client.ask(fillPrompt(template, { ...values, transcript: chunk }))).trim())
+						const part = await keepCutOff(() => client.ask(fillPrompt(template, { ...values, transcript: chunk })))
+						partCutOff ||= part.cutOff
+						parts.push(part.text.trim())
 					}
 					setProgressFor(job.id, { done: chunks.length, total: chunks.length })
 					source = joinParts(parts)
 				}
-				let text = ''
-				await client.stream(fillPrompt(template, { ...values, transcript: source }), (token) => {
-					text += token
-					setDraft(job.id, text)
-				})
-				text = text.trim()
-				if (!text) throw new Error(m.summaryFailed())
-				queue.setJobSummary(job.id, text)
+				let streamed = ''
+				const { text, cutOff } = await keepCutOff(() =>
+					client.stream(fillPrompt(template, { ...values, transcript: source }), (token) => {
+						streamed += token
+						setDraft(job.id, streamed)
+					}),
+				)
+				if (!text.trim()) throw new Error(m.summaryFailed())
+				const note = cutOff ? m.aiOutputCutOff() : partCutOff ? m.summaryPartCutOff() : null
+				queue.setJobSummary(job.id, withNote(text.trim(), note))
 				return true
 			} catch (error) {
 				console.error('summarize failed:', error)
@@ -174,15 +198,17 @@ export function useSummaries(queue: TranscribeQueue): Summaries {
 				]
 					.filter(Boolean)
 					.join('\n\n')
-				let text = ''
-				await client.stream(prompt, (token) => {
-					text += token
-					setAnswerDraft(job.id, text)
-				})
-				text = text.trim()
-				if (!text) throw new Error(m.summaryFailed())
+				let streamed = ''
+				const { text, cutOff } = await keepCutOff(() =>
+					client.stream(prompt, (token) => {
+						streamed += token
+						setAnswerDraft(job.id, streamed)
+					}),
+				)
+				if (!text.trim()) throw new Error(m.summaryFailed())
+				const answer = withNote(text.trim(), cutOff ? m.aiOutputCutOff() : null)
 				const current = queue.jobs.find((candidate) => candidate.id === job.id)
-				queue.setJobThread(job.id, [...(current?.thread ?? job.thread ?? []), { question: trimmed, answer: text }])
+				queue.setJobThread(job.id, [...(current?.thread ?? job.thread ?? []), { question: trimmed, answer }])
 				return true
 			} catch (error) {
 				console.error('ask failed:', error)

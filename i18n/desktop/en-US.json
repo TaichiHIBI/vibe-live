@@ -303,6 +303,8 @@
 	"regenerateSummary": "Improve summary",
 	"customizeSummary": "Fine-tune summary…",
 	"summaryFailed": "Could not create summary",
+	"aiOutputCutOff": "Cut off here: the answer reached the AI's output limit",
+	"summaryPartCutOff": "Part of the recording was summarized only in part: its piece reached the AI's output limit, so its later content may be missing",
 	"retrySummary": "Try again",
 	"summaryTab": "Summary",
 	"supportTheProject": "Support Vibe",

@@ -303,6 +303,8 @@
 	"regenerateSummary": "要約を改善",
 	"customizeSummary": "要約を微調整…",
 	"summaryFailed": "要約を作成できませんでした",
+	"aiOutputCutOff": "AI の出力の上限に達したため、ここで途切れています",
+	"summaryPartCutOff": "録音の一部の区間で要約が AI の出力の上限に達したため、その区間の後半の内容が抜けている可能性があります",
 	"retrySummary": "もう一度試す",
 	"summaryTab": "要約",
 	"supportTheProject": "Vibeを支援",

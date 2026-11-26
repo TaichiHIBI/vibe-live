@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_AI, migrateLegacy, modernizePrompt, presetPrompt } from './config'
-import { chunkLines, createClient, fillPrompt, inputBudgetBytes, testConnection } from './client'
+import { chunkLines, createClient, fillPrompt, inputBudgetBytes, OutputCutOff, testConnection } from './client'
 
 const fetchMock = vi.fn()
 vi.mock('@tauri-apps/plugin-http', () => ({ fetch: (...args: unknown[]) => fetchMock(...args) }))
@@ -97,6 +97,75 @@ describe('createClient', () => {
 		)
 		const text = await createClient({ ...DEFAULT_AI.connection, platform: 'claude' }).stream('p', () => {})
 		expect(text).toBe('hi')
+	})
+
+	it('gives Claude room for a long answer, more when streaming', async () => {
+		fetchMock.mockResolvedValue(streamResponse(['data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}']))
+		const client = createClient({ ...DEFAULT_AI.connection, platform: 'claude', contextTokens: 65_536 })
+		await client.stream('p', () => {})
+		expect(JSON.parse(fetchMock.mock.calls[0][1].body).max_tokens).toBe(32_000)
+		fetchMock.mockResolvedValue({ ok: true, json: async () => ({ content: [{ type: 'text', text: 'x' }], stop_reason: 'end_turn' }) })
+		await client.ask('p')
+		expect(JSON.parse(fetchMock.mock.calls[1][1].body).max_tokens).toBe(16_000)
+	})
+
+	it('keeps what arrived when Claude hits max_tokens, as a cut-off', async () => {
+		fetchMock.mockResolvedValue(
+			streamResponse([
+				'data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":""}}',
+				'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"half a sum"}}',
+				'data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}',
+				'data: {"type":"message_stop"}',
+			]),
+		)
+		const error = await createClient({ ...DEFAULT_AI.connection, platform: 'claude' })
+			.stream('p', () => {})
+			.catch((caught) => caught)
+		expect(error).toBeInstanceOf(OutputCutOff)
+		expect(error.text).toBe('half a sum')
+	})
+
+	it('reports an error event in the middle of a Claude stream', async () => {
+		fetchMock.mockResolvedValue(
+			streamResponse([
+				'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"so far"}}',
+				'event: error',
+				'data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}',
+			]),
+		)
+		await expect(createClient({ ...DEFAULT_AI.connection, platform: 'claude' }).stream('p', () => {})).rejects.toThrow(
+			'Claude: overloaded_error · Overloaded',
+		)
+	})
+
+	it('reads the answer after a thinking block in a one-shot Claude reply', async () => {
+		fetchMock.mockResolvedValue({
+			ok: true,
+			json: async () => ({
+				content: [
+					{ type: 'thinking', thinking: '' },
+					{ type: 'text', text: 'the answer' },
+				],
+				stop_reason: 'end_turn',
+			}),
+		})
+		expect(await createClient({ ...DEFAULT_AI.connection, platform: 'claude' }).ask('p')).toBe('the answer')
+	})
+
+	it('treats a refusal as an error, not an answer', async () => {
+		fetchMock.mockResolvedValue({ ok: true, json: async () => ({ content: [], stop_reason: 'refusal' }) })
+		await expect(createClient({ ...DEFAULT_AI.connection, platform: 'claude' }).ask('p')).rejects.toThrow('refusal')
+	})
+
+	it('flags OpenAI and Ollama answers that stopped at their length limit', async () => {
+		fetchMock.mockResolvedValue(
+			streamResponse(['data: {"choices":[{"delta":{"content":"a"}}]}', 'data: {"choices":[{"delta":{},"finish_reason":"length"}]}', 'data: [DONE]']),
+		)
+		await expect(createClient({ ...DEFAULT_AI.connection, platform: 'openai' }).stream('p', () => {})).rejects.toBeInstanceOf(OutputCutOff)
+		fetchMock.mockResolvedValue(streamResponse(['{"response":"a"}', '{"done":true,"done_reason":"length"}']))
+		await expect(createClient({ ...DEFAULT_AI.connection, platform: 'ollama' }).stream('p', () => {})).rejects.toBeInstanceOf(OutputCutOff)
+		fetchMock.mockResolvedValue(streamResponse(['{"response":"a"}', '{"done":true,"done_reason":"stop"}']))
+		expect(await createClient({ ...DEFAULT_AI.connection, platform: 'ollama' }).stream('p', () => {})).toBe('a')
 	})
 
 	it('turns an error body into a readable message', async () => {
